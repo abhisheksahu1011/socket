@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #121212;
+      color: #ddd;
+      font-size: 14px;
+      margin: 0; padding: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    #header {
+      background: #1f1f1f;
+      padding: 8px 16px;
+      font-weight: bold;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: #8bc34a;
+      font-size: 0.9rem;
+    }
+    #presence {
+      font-weight: normal;
+      font-size: 0.85rem;
+      color: #aaa;
+    }
+    #chatBox {
+      flex-grow: 1;
+      padding: 12px;
+      overflow-y: auto;
+      background: #222;
+    }
+    .message {
+      margin-bottom: 6px;
+      max-width: 70%;
+      padding: 8px 12px;
+      border-radius: 12px;
+      position: relative;
+      font-size: 0.85rem;
+      word-break: break-word;
+    }
+    .me {
+      margin-left: auto;
+      background: #4caf50;
+      color: #fff;
+      border-bottom-right-radius: 2px;
+    }
+    .other {
+      margin-right: auto;
+      background: #333;
+      color: #ccc;
+      border-bottom-left-radius: 2px;
+    }
+    .username {
+      font-size: 0.65rem;
+      opacity: 0.6;
+      margin-bottom: 2px;
+    }
+    .tick {
+      position: absolute;
+      bottom: 4px;
+      right: 6px;
+      font-size: 0.7rem;
+      user-select: none;
+      opacity: 0.6;
+      color: white;
+    }
+    .tick.single::after {
+      content: "✓";
+    }
+    .tick.double::after {
+      content: "✓✓";
+      color: #8bc34a;
+    }
+    #inputArea {
+      display: flex;
+      padding: 10px 16px;
+      background: #1f1f1f;
+    }
+    #messageInput {
+      flex-grow: 1;
+      border-radius: 20px;
+      border: none;
+      padding: 10px 16px;
+      font-size: 1rem;
+      outline: none;
+      color: #eee;
+      background: #333;
+    }
+    #sendBtn {
+      margin-left: 12px;
+      background: #8bc34a;
+      border: none;
+      border-radius: 20px;
+      color: black;
+      font-weight: bold;
+      cursor: pointer;
+      padding: 10px 20px;
+      transition: background-color 0.3s ease;
+    }
+    #sendBtn:hover {
+      background: #6aa635;
+    }
+    #statusTime {
+      font-size: 0.75rem;
+      color: #999;
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="header">
+    <div>💬 Chat Room</div>
+    <div id="presence">Online: <span id="onlineUsers">None</span></div>
+  </div>
+
+  <div id="chatBox"></div>
+
+  <div id="inputArea">
+    <input id="messageInput" placeholder="Type message..." autocomplete="off" />
+    <button id="sendBtn">Send</button>
+  </div>
+
+  <div id="statusTime"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const socket = io();
+
+  const username = prompt("Enter your name:") || "Anonymous";
+  const room = "general";
+
+  socket.emit("joinRoom", { username, room });
+
+  const chatBox = document.getElementById("chatBox");
+  const presenceEl = document.getElementById("onlineUsers");
+  const statusTimeEl = document.getElementById("statusTime");
+  const input = document.getElementById("messageInput");
+  const sendBtn = document.getElementById("sendBtn");
+
+  // Track sent messages for tick updates
+  const sentMessages = new Map(); // messageId => element
+
+  // Update presence list (exclude self)
+  socket.on("presenceUpdate", ({ users }) => {
+    if (users.length === 0) {
+      presenceEl.textContent = "No one else online";
+    } else {
+      presenceEl.textContent = users.join(", ");
+    }
+  });
+
+  // Show your own online/offline status time
+  socket.on("ownStatus", ({ status, time }) => {
+    const d = new Date(time);
+    const formatted = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    statusTimeEl.textContent = status === "online"
+      ? `You came online at ${formatted}`
+      : `You went offline at ${formatted}`;
+  });
+
+  // Append message
+  function appendMessage(data, isMe, tickType = "single") {
+    const div = document.createElement("div");
+    div.classList.add("message");
+    div.classList.add(isMe ? "me" : "other");
+
+    const usernameDiv = document.createElement("div");
+    usernameDiv.classList.add("username");
+    usernameDiv.textContent = data.user;
+    div.appendChild(usernameDiv);
+
+    const textDiv = document.createElement("div");
+    textDiv.textContent = data.text;
+    div.appendChild(textDiv);
+
+    if (isMe) {
+      const tickSpan = document.createElement("span");
+      tickSpan.classList.add("tick", tickType);
+      div.appendChild(tickSpan);
+    }
+
+    chatBox.appendChild(div);
+    chatBox.scrollTop = chatBox.scrollHeight;
+
+    return div;
+  }
+
+  // Send message
+  function sendMessage() {
+    const msg = input.value.trim();
+    if (!msg) return;
+    const msgId = Date.now() + "_" + Math.random();
+
+    // Show locally with single tick
+    const msgEl = appendMessage({ user: username, text: msg }, true, "single");
+    sentMessages.set(msgId, msgEl);
+
+    socket.emit("chat", msg);
+
+    input.value = "";
+  }
+
+  sendBtn.addEventListener("click", sendMessage);
+  input.addEventListener("keypress", e => {
+    if (e.key === "Enter") sendMessage();
+  });
+
+  // On receiving a chat message
+  socket.on("chat", (data) => {
+    const isMe = data.user === username;
+
+    if (isMe) {
+      // Mark sent message as double tick if any
+      // Simple heuristic: match text & user and upgrade tick
+      for (let [id, elem] of sentMessages.entries()) {
+        if (elem.textContent.includes(data.text) && elem.classList.contains("me")) {
+          const tickSpan = elem.querySelector(".tick");
+          if (tickSpan) {
+            tickSpan.classList.remove("single");
+            tickSpan.classList.add("double");
+          }
+          sentMessages.delete(id);
+          break;
+        }
+      }
+    } else {
+      // Show others message normally
+      appendMessage(data, false);
+    }
+  });
+
+</script>
+</body>
+</html>
